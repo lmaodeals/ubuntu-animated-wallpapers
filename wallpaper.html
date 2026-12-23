@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ubuntu Animated Wallpapers — Random Shuffle</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #05070e;
+      color: #f1f5f9;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+    .stage {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      background: #05070e;
+    }
+    canvas.layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      transition: opacity 1.8s ease-in-out;
+    }
+    #hud {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 10px 16px;
+      border-radius: 999px;
+      background: rgba(10, 14, 26, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      transition: opacity 0.45s ease, transform 0.45s ease;
+      z-index: 20;
+      max-width: calc(100vw - 24px);
+    }
+    #hud.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, 16px);
+    }
+    .scene-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      padding-right: 8px;
+      border-right: 1px solid rgba(255, 255, 255, 0.16);
+      white-space: nowrap;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #38bdf8;
+      box-shadow: 0 0 10px currentColor;
+    }
+    .progress {
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: #cbd5e1;
+      min-width: 34px;
+    }
+    button, select {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    button:hover, select:hover {
+      background: rgba(255, 255, 255, 0.18);
+      border-color: rgba(255, 255, 255, 0.34);
+    }
+    select option {
+      background: #0f172a;
+      color: #f8fafc;
+    }
+    #hint {
+      position: fixed;
+      top: 16px;
+      right: 18px;
+      font-size: 12px;
+      color: rgba(226, 232, 240, 0.72);
+      background: rgba(10, 14, 26, 0.5);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 6px 12px;
+      border-radius: 999px;
+      backdrop-filter: blur(8px);
+      transition: opacity 0.45s ease;
+      z-index: 20;
+      pointer-events: none;
+    }
+    #hint.hidden { opacity: 0; }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <canvas id="canvasA" class="layer" style="opacity: 1;"></canvas>
+    <canvas id="canvasB" class="layer" style="opacity: 0;"></canvas>
+  </div>
+
+  <div id="hint">H: Hide HUD · Space: Shuffle Next · P: Pause · F: Fullscreen</div>
+
+  <div id="hud" role="toolbar" aria-label="Wallpaper Controls">
+    <div class="scene-pill">
+      <span id="statusDot" class="dot"></span>
+      <span id="sceneName">Snowfall Night</span>
+      <span id="countdown" class="progress">30s</span>
+    </div>
+    <button id="btnPrev" title="Previous">◀</button>
+    <button id="btnNext" title="Random Next">🔀 Next</button>
+    <button id="btnPause" title="Pause / Resume">⏸</button>
+    <select id="sceneSelect" title="Pick Scene"></select>
+    <select id="intervalSelect" title="Auto-shuffle interval">
+      <option value="15">15s</option>
+      <option value="30" selected>30s</option>
+      <option value="60">1m</option>
+      <option value="180">3m</option>
+      <option value="300">5m</option>
+      <option value="0">Manual</option>
+    </select>
+    <button id="btnFull" title="Toggle Fullscreen">⛶</button>
+    <button id="btnHide" title="Hide HUD (press H to show)">Hide</button>
+  </div>
+
+  <script>
+    (() => {
+      const params = new URLSearchParams(window.location.search);
+      const canvasA = document.getElementById("canvasA");
+      const canvasB = document.getElementById("canvasB");
+      const hud = document.getElementById("hud");
+      const hint = document.getElementById("hint");
+      const sceneNameEl = document.getElementById("sceneName");
+      const statusDotEl = document.getElementById("statusDot");
+      const countdownEl = document.getElementById("countdown");
+      const sceneSelect = document.getElementById("sceneSelect");
+      const intervalSelect = document.getElementById("intervalSelect");
+      const btnPrev = document.getElementById("btnPrev");
+      const btnNext = document.getElementById("btnNext");
+      const btnPause = document.getElementById("btnPause");
+      const btnFull = document.getElementById("btnFull");
+      const btnHide = document.getElementById("btnHide");
+
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const rand = (min, max) => min + Math.random() * (max - min);
+
+      // ------------------------------------------------------------------
+      // Scene definitions (each creates an isolated state + draw(ctx,w,h,t,dt))
+      // ------------------------------------------------------------------
+      const SCENES = [
+        {
+          id: "snow",
+          name: "Snowfall Night",
+          accent: "#7dd3fc",
+          create(w, h) {
+            const flakes = Array.from({ length: 240 }, () => ({
+              x: Math.random() * w,
+              y: Math.random() * h,
+              r: rand(0.9, 4.2),
+              vx: rand(-18, 22),
+              vy: rand(24, 95),
+              phase: rand(0, Math.PI * 2),
+              sway: rand(12, 40),
+              alpha: rand(0.35, 0.95),
+            }));
+            const stars = Array.from({ length: 130 }, () => ({
+              x: Math.random() * w,
+              y: Math.random() * h * 0.68,
+              r: rand(0.6, 2.0),
+              phase: rand(0, Math.PI * 2),
+              speed: rand(0.8, 2.4),
+            }));
+            const makeRidge = (seed, baseRatio, amp) => {
+              const pts = [];
+              const steps = 28;
+              for (let i = 0; i <= steps; i++) {
+                const px = (i / steps) * w;
+                const py =
+                  h * baseRatio -
+                  Math.abs(Math.sin(i * 0.55 + seed) * amp) -
+                  Math.sin(i * 1.3 + seed * 2) * (amp * 0.35);
+                pts.push({ x: px, y: py });
+              }
+              return pts;
+            };
+            let ridgeFar = makeRidge(1.2, 0.78, h * 0.14);
+            let ridgeNear = makeRidge(3.7, 0.86, h * 0.11);
+            return {
+              resize(nw, nh) {
+                w = nw; h = nh;
+                ridgeFar = makeRidge(1.2, 0.78, h * 0.14);
+                ridgeNear = makeRidge(3.7, 0.86, h * 0.11);
+                stars.forEach(s => { s.x = Math.random() * w; s.y = Math.random() * h * 0.68; });
+              },
+              draw(ctx, cw, ch, t, dt) {
+                const sky = ctx.createLinearGradient(0, 0, 0, ch);
+                sky.addColorStop(0, "#040814");
+                sky.addColorStop(0.55, "#0d1b33");
+                sky.addColorStop(1, "#1b2e4b");
+                ctx.fillStyle = sky;
+                ctx.fillRect(0, 0, cw, ch);
+
+                // Soft moon glow
+                const mx = cw * 0.78;
+                const my = ch * 0.22;
+                const moonGlow = ctx.createRadialGradient(mx, my, 10, mx, my, Math.min(cw, ch) * 0.28);
+                moonGlow.addColorStop(0, "rgba(224, 242, 254, 0.85)");
+                moonGlow.addColorStop(0.18, "rgba(186, 230, 253, 0.28)");
+                moonGlow.addColorStop(1, "rgba(14, 27, 51, 0)");
+                ctx.fillStyle = moonGlow;
+                ctx.fillRect(0, 0, cw, ch);
+
+                // Twinkling stars
+                for (const s of stars) {
+                  const a = 0.28 + 0.62 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase));
+                  ctx.fillStyle = `rgba(226, 232, 240, ${a.toFixed(3)})`;
+                  ctx.beginPath();
+                  ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+
+                // Distant mountains
+                const drawRidge = (pts, color) => {
+                  ctx.fillStyle = color;
+                  ctx.beginPath();
+                  ctx.moveTo(0, ch);
+                  for (const p of pts) ctx.lineTo(p.x, p.y);
+                  ctx.lineTo(cw, ch);
+                  ctx.closePath();
+                  ctx.fill();
+                };
+                drawRidge(ridgeFar, "#0b1629");
+                drawRidge(ridgeNear, "#060c18");
+
+                // Falling snowflakes
+                const wind = Math.sin(t * 0.28) * 32;
+                for (const f of flakes) {
+                  f.y += f.vy * dt;
+                  f.x += (f.vx + wind + Math.sin(t * 1.1 + f.phase) * f.sway) * dt;
+                  if (f.y > ch + 12) { f.y = -12; f.x = Math.random() * cw; }
+                  if (f.x > cw + 12) f.x = -12;
+                  if (f.x < -12) f.x = cw + 12;
+
+                  ctx.fillStyle = `rgba(241, 248, 255, ${f.alpha.toFixed(2)})`;
+                  ctx.beginPath();
+                  ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+              },
+            };
+          },
+        },
+        {
+          id: "fire",
+          name: "Fire & Embers",
+          accent: "#fb923c",
+          create(w, h) {
+            const flames = [];
+            const embers = [];
+            const spawnFlame = (initial = false) => {
+              const cx = w * 0.5 + rand(-w * 0.36, w * 0.36);
+              return {
+                x: cx,
+                y: initial ? rand(h * 0.45, h * 1.05) : h + rand(10, 60),
+                vx: rand(-22, 22),
+                vy: -rand(90, 220),
+                life: initial ? Math.random() : 0,
+                maxLife: rand(1.2, 2.8),
+                size: rand(26, 92),
+                phase: rand(0, Math.PI * 2),
+              };
+            };
+            const spawnEmber = (initial = false) => ({
+              x: rand(0, w),
+              y: initial ? rand(0, h) : h + rand(5, 40),
+              vx: rand(-28, 28),
+              vy: -rand(55, 160),
+              r: rand(1.0, 3.2),
+              phase: rand(0, Math.PI * 2),
+              alpha: rand(0.55, 1.0),
+            });
+            for (let i = 0; i < 95; i++) flames.push(spawnFlame(true));
+            for (let i = 0; i < 120; i++) embers.push(spawnEmber(true));
+            return {
+              resize(nw, nh) { w = nw; h = nh; },
+              draw(ctx, cw, ch, t, dt) {
+                const bg = ctx.createLinearGradient(0, 0, 0, ch);
+                bg.addColorStop(0, "#0b0405");
+                bg.addColorStop(0.62, "#1c0707");
+                bg.addColorStop(1, "#3b0f06");
+                ctx.fillStyle = bg;
+                ctx.fillRect(0, 0, cw, ch);
+
+                // Base furnace glow
+                const hearth = ctx.createRadialGradient(cw * 0.5, ch * 1.02, 20, cw * 0.5, ch * 1.02, Math.max(cw, ch) * 0.65);
+                hearth.addColorStop(0, "rgba(255, 196, 80, 0.45)");
+                hearth.addColorStop(0.35, "rgba(234, 88, 12, 0.25)");
+                hearth.addColorStop(1, "rgba(11, 4, 5, 0)");
+                ctx.fillStyle = hearth;
+                ctx.fillRect(0, 0, cw, ch);
+
+                ctx.save();
+                ctx.globalCompositeOperation = "lighter";
+                for (let i = 0; i < flames.length; i++) {
+                  const p = flames[i];
+                  p.life += dt;
+                  if (p.life >= p.maxLife) { flames[i] = spawnFlame(false); continue; }
+                  const k = p.life / p.maxLife;
+                  p.x += (p.vx + Math.sin(t * 3.1 + p.phase) * 34) * dt;
+                  p.y += p.vy * dt * (1 - k * 0.25);
+                  const rad = p.size * (1 - k * 0.62);
+                  const alpha = Math.sin(k * Math.PI) * 0.34;
+                  const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
+                  g.addColorStop(0, `rgba(255, 240, 150, ${alpha.toFixed(3)})`);
+                  g.addColorStop(0.38, `rgba(255, 125, 25, ${(alpha * 0.85).toFixed(3)})`);
+                  g.addColorStop(0.75, `rgba(190, 28, 12, ${(alpha * 0.45).toFixed(3)})`);
+                  g.addColorStop(1, "rgba(120, 10, 0, 0)");
+                  ctx.fillStyle = g;
+                  ctx.beginPath();
+                  ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+
+                for (let i = 0; i < embers.length; i++) {
+                  const e = embers[i];
+                  e.y += e.vy * dt;
+                  e.x += (e.vx + Math.sin(t * 2.5 + e.phase) * 40) * dt;
+                  if (e.y < -15) embers[i] = spawnEmber(false);
+                  const flicker = 0.55 + 0.45 * Math.sin(t * 8 + e.phase);
+                  ctx.fillStyle = `rgba(255, 224, 130, ${(e.alpha * flicker).toFixed(2)})`;
+                  ctx.beginPath();
+                  ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+                ctx.restore();
+              },
+            };
+          },
+        },
+        {
+          id: "aurora",
+          name: "Aurora Light",
+          accent: "#34d399",
+          create(w, h) {
+            const stars = Array.from({ length: 180 }, () => ({
+              x: Math.random() * w,
+              y: Math.random() * h,
+              r: rand(0.5, 1.9),
+              phase: rand(0, Math.PI * 2),
+              speed: rand(0.6, 2.2),
+            }));
+            const ribbons = [
+              { y: 0.30, amp: 58, freq: 0.0032, speed: 0.32, hue: 155, alpha: 0.28 },
+              { y: 0.42, amp: 74, freq: 0.0024, speed: -0.24, hue: 182, alpha: 0.24 },
+              { y: 0.52, amp: 50, freq: 0.0040, speed: 0.19, hue: 268, alpha: 0.20 },
+              { y: 0.36, amp: 66, freq: 0.0028, speed: 0.27, hue: 140, alpha: 0.18 },
+            ];
+            return {
+              resize(nw, nh) {
+                w = nw; h = nh;
+                stars.forEach(s => { s.x = Math.random() * w; s.y = Math.random() * h; });
+              },
+              draw(ctx, cw, ch, t) {
+                const sky = ctx.createLinearGradient(0, 0, 0, ch);
+                sky.addColorStop(0, "#02050d");
+                sky.addColorStop(0.6, "#06101f");
+                sky.addColorStop(1, "#091b24");
+                ctx.fillStyle = sky;
+                ctx.fillRect(0, 0, cw, ch);
+
+                for (const s of stars) {
+                  const a = 0.2 + 0.7 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase));
+                  ctx.fillStyle = `rgba(226, 232, 240, ${a.toFixed(2)})`;
+                  ctx.beginPath();
+                  ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+
+                ctx.save();
+                ctx.globalCompositeOperation = "lighter";
+                const cols = 72;
+                const step = cw / cols;
+                for (const r of ribbons) {
+                  const baseY = ch * r.y;
+                  for (let i = 0; i <= cols; i++) {
+                    const x = i * step;
+                    const wave =
+                      Math.sin(x * r.freq + t * r.speed) * r.amp +
+                      Math.cos(x * r.freq * 1.9 - t * r.speed * 0.7) * (r.amp * 0.45);
+                    const yTop = baseY + wave - ch * 0.26;
+                    const yBot = baseY + wave + ch * 0.24;
+                    const shift = Math.sin(t * 0.35 + i * 0.14) * 18;
+                    const grad = ctx.createLinearGradient(x, yTop, x, yBot);
+                    grad.addColorStop(0, `hsla(${r.hue + shift}, 92%, 62%, 0)`);
+                    grad.addColorStop(0.55, `hsla(${r.hue + shift}, 92%, 58%, ${r.alpha})`);
+                    grad.addColorStop(0.85, `hsla(${r.hue + 25 + shift}, 88%, 68%, ${(r.alpha * 0.55).toFixed(3)})`);
+                    grad.addColorStop(1, `hsla(${r.hue + shift}, 92%, 58%, 0)`);
+                    ctx.fillStyle = grad;
+                    ctx.fillRect(x, yTop, step + 1.5, yBot - yTop);
+                  }
+                }
+                ctx.restore();
+              },
+            };
+          },
+        },
+        {
+          id: "mandala",
+          name: "Geometric Mandala",
+          accent: "#c084fc",
+          create(w, h) {
+            return {
+              resize(nw, nh) { w = nw; h = nh; },
+              draw(ctx, cw, ch, t) {
+                const bg = ctx.createRadialGradient(cw / 2, ch / 2, 20, cw / 2, ch / 2, Math.max(cw, ch) * 0.72);
+                bg.addColorStop(0, "#170b2e");
+                bg.addColorStop(0.55, "#0b0718");
+                bg.addColorStop(1, "#040308");
+                ctx.fillStyle = bg;
+                ctx.fillRect(0, 0, cw, ch);
+
+                const cx = cw / 2;
+                const cy = ch / 2;
+                const maxR = Math.min(cw, ch) * 0.44;
+                ctx.save();
+                ctx.translate(cx, cy);
+                ctx.globalCompositeOperation = "lighter";
+
+                const rings = 7;
+                for (let rIdx = 0; rIdx < rings; rIdx++) {
+                  const k = (rIdx + 1) / rings;
+                  const radius = maxR * k * (0.94 + 0.06 * Math.sin(t * 0.8 + rIdx));
+                  const sides = 6 + (rIdx % 3) * 2;
+                  const dir = rIdx % 2 === 0 ? 1 : -1;
+                  const rot = t * (0.10 + rIdx * 0.03) * dir;
+                  const hue = (t * 14 + rIdx * 42) % 360;
+
+                  ctx.save();
+                  ctx.rotate(rot);
+                  ctx.strokeStyle = `hsla(${hue}, 88%, 68%, ${(0.55 - k * 0.22).toFixed(3)})`;
+                  ctx.lineWidth = 1.6;
+                  ctx.beginPath();
+                  const pts = [];
+                  for (let i = 0; i <= sides; i++) {
+                    const ang = (i / sides) * Math.PI * 2;
+                    const px = Math.cos(ang) * radius;
+                    const py = Math.sin(ang) * radius;
+                    pts.push({ x: px, y: py });
+                    if (i === 0) ctx.moveTo(px, py);
+                    else ctx.lineTo(px, py);
+                  }
+                  ctx.stroke();
+
+                  // Connect opposite diagonals for intricate lattice
+                  ctx.strokeStyle = `hsla(${(hue + 48) % 360}, 90%, 72%, 0.16)`;
+                  ctx.lineWidth = 1;
+                  for (let i = 0; i < sides; i++) {
+                    for (let j = i + 2; j < sides; j++) {
+                      ctx.beginPath();
+                      ctx.moveTo(pts[i].x, pts[i].y);
+                      ctx.lineTo(pts[j].x, pts[j].y);
+                      ctx.stroke();
+                    }
+                  }
+
+                  // Glowing vertices
+                  ctx.fillStyle = `hsla(${hue}, 95%, 80%, 0.78)`;
+                  for (let i = 0; i < sides; i++) {
+                    ctx.beginPath();
+                    ctx.arc(pts[i].x, pts[i].y, 2.8, 0, Math.PI * 2);
+                    ctx.fill();
+                  }
+                  ctx.restore();
+                }
+
+                // Subtle harmonic petals
+                const petals = 12;
+                ctx.rotate(-t * 0.08);
+                for (let i = 0; i < petals; i++) {
+                  const a = (i / petals) * Math.PI * 2;
+                  const hue = (t * 22 + i * 30) % 360;
+                  ctx.strokeStyle = `hsla(${hue}, 90%, 70%, 0.25)`;
+                  ctx.lineWidth = 1.2;
+                  ctx.beginPath();
+                  ctx.ellipse(
+                    Math.cos(a) * maxR * 0.48,
+                    Math.sin(a) * maxR * 0.48,
+                    maxR * 0.28,
+                    maxR * 0.09,
+                    a,
+                    0,
+                    Math.PI * 2
+                  );
+                  ctx.stroke();
+                }
+                ctx.restore();
+              },
+            };
+          },
+        },
+        {
+          id: "bokeh",
+          name: "Neon Bokeh",
+          accent: "#f472b6",
+          create(w, h) {
+            const palette = [325, 200, 265, 38, 172];
+            const orbs = Array.from({ length: 42 }, (_, i) => ({
+              x: Math.random() * w,
+              y: Math.random() * h,
+              r: rand(35, 130),
+              vx: rand(-20, 20),
+              vy: rand(-18, 18),
+              hue: palette[i % palette.length] + rand(-14, 14),
+              phase: rand(0, Math.PI * 2),
+              alpha: rand(0.10, 0.24),
+            }));
+            return {
+              resize(nw, nh) { w = nw; h = nh; },
+              draw(ctx, cw, ch, t, dt) {
+                const bg = ctx.createLinearGradient(0, 0, cw, ch);
+                bg.addColorStop(0, "#0a0618");
+                bg.addColorStop(0.5, "#110c24");
+                bg.addColorStop(1, "#071321");
+                ctx.fillStyle = bg;
+                ctx.fillRect(0, 0, cw, ch);
+
+                ctx.save();
+                ctx.globalCompositeOperation = "lighter";
+                for (const o of orbs) {
+                  o.x += o.vx * dt;
+                  o.y += o.vy * dt;
+                  if (o.x < -o.r) o.x = cw + o.r;
+                  if (o.x > cw + o.r) o.x = -o.r;
+                  if (o.y < -o.r) o.y = ch + o.r;
+                  if (o.y > ch + o.r) o.y = -o.r;
+                  const pulse = 0.85 + 0.15 * Math.sin(t * 0.9 + o.phase);
+                  const rad = o.r * pulse;
+                  const g = ctx.createRadialGradient(o.x, o.y, rad * 0.12, o.x, o.y, rad);
+                  g.addColorStop(0, `hsla(${o.hue}, 95%, 72%, ${(o.alpha * 0.65).toFixed(3)})`);
+                  g.addColorStop(0.7, `hsla(${o.hue}, 90%, 62%, ${o.alpha.toFixed(3)})`);
+                  g.addColorStop(0.92, `hsla(${o.hue}, 95%, 78%, ${(o.alpha * 0.55).toFixed(3)})`);
+                  g.addColorStop(1, `hsla(${o.hue}, 90%, 62%, 0)`);
+                  ctx.fillStyle = g;
+                  ctx.beginPath();
+                  ctx.arc(o.x, o.y, rad, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+                ctx.restore();
+              },
+            };
+          },
+        },
+        {
+          id: "plasma",
+          name: "Silk Plasma Waves",
+          accent: "#38bdf8",
+          create(w, h) {
+            return {
+              resize(nw, nh) { w = nw; h = nh; },
+              draw(ctx, cw, ch, t) {
+                ctx.fillStyle = "#040712";
+                ctx.fillRect(0, 0, cw, ch);
+
+                ctx.save();
+                ctx.globalCompositeOperation = "lighter";
+                const waves = 10;
+                for (let k = 0; k < waves; k++) {
+                  const base = ch * (0.20 + (k / (waves - 1)) * 0.62);
+                  const hue = (195 + k * 19 + t * 18) % 360;
+                  ctx.beginPath();
+                  for (let x = 0; x <= cw + 24; x += 24) {
+                    const y =
+                      base +
+                      Math.sin(x * 0.0045 + t * 0.8 + k * 0.65) * 46 +
+                      Math.cos(x * 0.009 - t * 0.55 + k * 0.4) * 24;
+                    if (x === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                  }
+                  ctx.strokeStyle = `hsla(${hue}, 92%, 64%, 0.34)`;
+                  ctx.lineWidth = 3.2;
+                  ctx.stroke();
+
+                  // Soft ribbon fill underneath
+                  ctx.lineTo(cw + 24, ch);
+                  ctx.lineTo(0, ch);
+                  ctx.closePath();
+                  const g = ctx.createLinearGradient(0, base - 60, 0, base + 140);
+                  g.addColorStop(0, `hsla(${hue}, 90%, 60%, 0.12)`);
+                  g.addColorStop(1, `hsla(${hue}, 90%, 40%, 0)`);
+                  ctx.fillStyle = g;
+                  ctx.fill();
+                }
+                ctx.restore();
+              },
+            };
+          },
+        },
+        {
+          id: "rain",
+          name: "Digital Light Rain",
+          accent: "#22d3ee",
+          create(w, h) {
+            const spacing = 22;
+            const makeCols = (cw, ch) =>
+              Array.from({ length: Math.ceil(cw / spacing) }, (_, i) => ({
+                x: i * spacing + 4,
+                y: rand(-ch, ch),
+                speed: rand(120, 320),
+                len: Math.floor(rand(10, 26)),
+                hue: Math.random() > 0.35 ? 168 : 196,
+              }));
+            const glyphs = "01アイウエオカキクケコサシスセソタチツテト◆◇◈▲●";
+            let cols = makeCols(w, h);
+            return {
+              resize(nw, nh) { w = nw; h = nh; cols = makeCols(nw, nh); },
+              draw(ctx, cw, ch, t, dt) {
+                ctx.fillStyle = "#03090e";
+                ctx.fillRect(0, 0, cw, ch);
+                ctx.font = "15px ui-monospace, SFMono-Regular, Menlo, monospace";
+
+                for (const c of cols) {
+                  c.y += c.speed * dt;
+                  if (c.y - c.len * 18 > ch) {
+                    c.y = rand(-220, -20);
+                    c.speed = rand(120, 320);
+                  }
+                  for (let j = 0; j < c.len; j++) {
+                    const gy = c.y - j * 18;
+                    if (gy < -20 || gy > ch + 20) continue;
+                    const idx = Math.abs(Math.floor(t * 7 + j * 13 + c.x)) % glyphs.length;
+                    const alpha = (1 - j / c.len) * (j === 0 ? 1 : 0.65);
+                    ctx.fillStyle =
+                      j === 0
+                        ? `hsla(${c.hue}, 100%, 88%, ${alpha.toFixed(2)})`
+                        : `hsla(${c.hue}, 92%, 56%, ${alpha.toFixed(2)})`;
+                    ctx.fillText(glyphs[idx], c.x, gy);
+                  }
+                }
+              },
+            };
+          },
+        },
+        {
+          id: "starfield",
+          name: "Hyperspace Starfield",
+          accent: "#a5b4fc",
+          create(w, h) {
+            const count = 320;
+            const stars = Array.from({ length: count }, () => ({
+              x: rand(-w, w),
+              y: rand(-h, h),
+              z: rand(1, 1000),
+              pz: 1000,
+              hue: Math.random() > 0.7 ? 210 : Math.random() > 0.5 ? 265 : 190,
+            }));
+            return {
+              resize(nw, nh) { w = nw; h = nh; },
+              draw(ctx, cw, ch, t, dt) {
+                const bg = ctx.createRadialGradient(cw / 2, ch / 2, 10, cw / 2, ch / 2, Math.max(cw, ch) * 0.7);
+                bg.addColorStop(0, "#0d1330");
+                bg.addColorStop(0.55, "#050814");
+                bg.addColorStop(1, "#020308");
+                ctx.fillStyle = bg;
+                ctx.fillRect(0, 0, cw, ch);
+
+                const cx = cw / 2;
+                const cy = ch / 2;
+                const speed = 340 + Math.sin(t * 0.35) * 120;
+                ctx.save();
+                ctx.globalCompositeOperation = "lighter";
+                for (const s of stars) {
+                  s.pz = s.z;
+                  s.z -= speed * dt;
+                  if (s.z <= 2) {
+                    s.x = rand(-cw, cw);
+                    s.y = rand(-ch, ch);
+                    s.z = 1000;
+                    s.pz = 1000;
+                    continue;
+                  }
+                  const k = 420 / s.z;
+                  const pk = 420 / s.pz;
+                  const x = cx + s.x * k;
+                  const y = cy + s.y * k;
+                  const px = cx + s.x * pk;
+                  const py = cy + s.y * pk;
+                  const alpha = clamp(1 - s.z / 1000, 0.08, 1);
+                  ctx.strokeStyle = `hsla(${s.hue}, 90%, 84%, ${alpha.toFixed(2)})`;
+                  ctx.lineWidth = clamp((1 - s.z / 1000) * 2.8, 0.6, 2.8);
+                  ctx.beginPath();
+                  ctx.moveTo(px, py);
+                  ctx.lineTo(x, y);
+                  ctx.stroke();
+                }
+                ctx.restore();
+              },
+            };
+          },
+        },
+      ];
+
+      // ------------------------------------------------------------------
+      // Populate UI selectors
+      // ------------------------------------------------------------------
+      SCENES.forEach((s, idx) => {
+        const opt = document.createElement("option");
+        opt.value = s.id;
+        opt.textContent = `${idx + 1}. ${s.name}`;
+        sceneSelect.appendChild(opt);
+      });
+
+      // Shuffle bag (random order without repeats until every scene plays)
+      let bag = [];
+      let history = [];
+      const refillBag = (excludeId) => {
+        const pool = SCENES.map(s => s.id).filter(id => id !== excludeId);
+        for (let i = pool.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [pool[i], pool[j]] = [pool[j], pool[i]];
+        }
+        bag = pool;
+      };
+      const nextRandomId = (currentId) => {
+        if (bag.length === 0) refillBag(currentId);
+        return bag.pop();
+      };
+
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let vw = window.innerWidth;
+      let vh = window.innerHeight;
+
+      const sizeCanvas = (c) => {
+        c.width = Math.max(1, Math.floor(vw * dpr));
+        c.height = Math.max(1, Math.floor(vh * dpr));
+        const ctx = c.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        return ctx;
+      };
+
+      let ctxA = sizeCanvas(canvasA);
+      let ctxB = sizeCanvas(canvasB);
+
+      // Dual-layer crossfade state
+      let activeLayer = "A";
+      let current = null; // { scene, instance, layer }
+      let outgoing = null; // { scene, instance, layer, fadeUntil }
+      let paused = false;
+      let speed = parseFloat(params.get("speed") || "1") || 1;
+      let intervalSec = parseInt(params.get("interval") || "30", 10);
+      if (Number.isNaN(intervalSec)) intervalSec = 30;
+      intervalSelect.value = [0, 15, 30, 60, 180, 300].includes(intervalSec) ? String(intervalSec) : "30";
+      let elapsedInScene = 0;
+      let simTime = 0;
+
+      const updateHud = () => {
+        if (!current) return;
+        sceneNameEl.textContent = current.scene.name;
+        statusDotEl.style.background = current.scene.accent;
+        statusDotEl.style.color = current.scene.accent;
+        sceneSelect.value = current.scene.id;
+        if (intervalSec > 0 && !paused) {
+          const rem = Math.max(0, Math.ceil(intervalSec - elapsedInScene));
+          countdownEl.textContent = `${rem}s`;
+        } else if (paused) {
+          countdownEl.textContent = "Paused";
+        } else {
+          countdownEl.textContent = "Manual";
+        }
+        btnPause.textContent = paused ? "▶" : "⏸";
+      };
+
+      const switchToScene = (id, pushHistory = true) => {
+        const scene = SCENES.find(s => s.id === id) || SCENES[0];
+        if (current && pushHistory) history.push(current.scene.id);
+        if (history.length > 30) history.shift();
+
+        const nextLayer = activeLayer === "A" ? "B" : "A";
+        const instance = scene.create(vw, vh);
+
+        if (current) {
+          outgoing = { ...current, fadeUntil: performance.now() + 1900 };
+        }
+        current = { scene, instance, layer: nextLayer };
+        activeLayer = nextLayer;
+        elapsedInScene = 0;
+
+        if (nextLayer === "A") {
+          canvasA.style.opacity = "1";
+          canvasB.style.opacity = "0";
+        } else {
+          canvasB.style.opacity = "1";
+          canvasA.style.opacity = "0";
+        }
+        updateHud();
+      };
+
+      const handleResize = () => {
+        vw = window.innerWidth;
+        vh = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        ctxA = sizeCanvas(canvasA);
+        ctxB = sizeCanvas(canvasB);
+        if (current && current.instance.resize) current.instance.resize(vw, vh);
+        if (outgoing && outgoing.instance.resize) outgoing.instance.resize(vw, vh);
+      };
+      window.addEventListener("resize", handleResize);
+
+      // Start scene
+      const initialSceneParam = params.get("scene");
+      const startId = SCENES.some(s => s.id === initialSceneParam)
+        ? initialSceneParam
+        : nextRandomId(null);
+      refillBag(startId);
+      switchToScene(startId, false);
+
+      // HUD visibility (allow ?hud=0 for pure Ubuntu desktop wallpaper mode)
+      const setHudVisible = (visible) => {
+        hud.classList.toggle("hidden", !visible);
+        hint.classList.toggle("hidden", !visible);
+      };
+      if (params.get("hud") === "0") {
+        setHudVisible(false);
+      } else {
+        setTimeout(() => hint.classList.add("hidden"), 4500);
+      }
+
+      // Controls
+      btnNext.addEventListener("click", () => switchToScene(nextRandomId(current.scene.id)));
+      btnPrev.addEventListener("click", () => {
+        const prev = history.pop();
+        switchToScene(prev || nextRandomId(current.scene.id), false);
+      });
+      btnPause.addEventListener("click", () => { paused = !paused; updateHud(); });
+      sceneSelect.addEventListener("change", (e) => switchToScene(e.target.value));
+      intervalSelect.addEventListener("change", (e) => {
+        intervalSec = parseInt(e.target.value, 10) || 0;
+        elapsedInScene = 0;
+        updateHud();
+      });
+      btnHide.addEventListener("click", () => setHudVisible(false));
+      btnFull.addEventListener("click", () => {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        } else {
+          document.exitFullscreen?.().catch(() => {});
+        }
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.code === "Space" || e.key === "ArrowRight") {
+          e.preventDefault();
+          switchToScene(nextRandomId(current.scene.id));
+        } else if (e.key === "ArrowLeft") {
+          const prev = history.pop();
+          switchToScene(prev || nextRandomId(current.scene.id), false);
+        } else if (e.key.toLowerCase() === "p") {
+          paused = !paused;
+          updateHud();
+        } else if (e.key.toLowerCase() === "h") {
+          setHudVisible(hud.classList.contains("hidden"));
+        } else if (e.key.toLowerCase() === "f") {
+          btnFull.click();
+        } else if (/^[1-8]$/.test(e.key)) {
+          const target = SCENES[parseInt(e.key, 10) - 1];
+          if (target) switchToScene(target.id);
+        }
+      });
+
+      // Main animation loop
+      let lastNow = performance.now();
+      let lastCountdownUpdate = 0;
+      const tick = (now) => {
+        const rawDt = (now - lastNow) / 1000;
+        lastNow = now;
+        const dt = paused ? 0 : Math.min(rawDt, 0.05) * speed;
+        simTime += dt;
+
+        if (!paused && intervalSec > 0) {
+          elapsedInScene += Math.min(rawDt, 0.1);
+          if (elapsedInScene >= intervalSec) {
+            switchToScene(nextRandomId(current.scene.id));
+          }
+        }
+
+        if (current) {
+          const ctx = current.layer === "A" ? ctxA : ctxB;
+          current.instance.draw(ctx, vw, vh, simTime, dt);
+        }
+        if (outgoing) {
+          if (now < outgoing.fadeUntil) {
+            const ctx = outgoing.layer === "A" ? ctxA : ctxB;
+            outgoing.instance.draw(ctx, vw, vh, simTime, dt);
+          } else {
+            outgoing = null;
+          }
+        }
+
+        if (now - lastCountdownUpdate > 250) {
+          updateHud();
+          lastCountdownUpdate = now;
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>
